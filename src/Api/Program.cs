@@ -57,6 +57,16 @@ builder.Services.AddTransient<AsyncOrderService>();
 builder.Services.AddScoped<IValidator<SaveOrderRequest>,
     SaveOrderRequestValidator>();
 
+var webOrigin = builder.Configuration["Cors:WebOrigin"]
+    ?? throw new InvalidOperationException(
+        "Не задано Cors:WebOrigin.");
+
+builder.Services.AddCors(options =>
+    options.AddPolicy("web", policy =>
+        policy.WithOrigins(webOrigin)
+              .AllowAnyHeader()
+              .AllowAnyMethod()));
+
 var app = builder.Build();
 
 app.UseExceptionHandler();
@@ -74,6 +84,8 @@ if (app.Environment.IsDevelopment())
   app.MapOpenApi();
   app.MapScalarApiReference();
 }
+
+app.UseCors("web");
 
 app.MapOrders();
 

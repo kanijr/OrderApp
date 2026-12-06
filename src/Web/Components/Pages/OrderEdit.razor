@@ -1,0 +1,351 @@
+@page "/orders/new"
+@page "/orders/{Id}"
+
+@inject OrdersApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>@(IsEdit ? "Редагування" : "Нове замовлення")</PageTitle>
+
+<h1>@(IsEdit ? "Редагування замовлення" : "Нове замовлення")</h1>
+
+@if (loading)
+{
+  <p><em>Завантаження...</em></p>
+}
+else if (loadError is not null)
+{
+  <div class="alert alert-danger">
+    @loadError
+  </div>
+
+  <a class="btn btn-secondary" href="/orders">
+    До списку
+  </a>
+}
+else if (editContext is not null)
+{
+  @if (saveError is not null)
+  {
+    <div class="alert alert-danger">
+      @saveError
+    </div>
+  }
+
+  <EditForm @key="editContext" EditContext="editContext" OnSubmit="SaveAsync">
+
+    <DataAnnotationsValidator />
+
+    <fieldset disabled="@saving">
+
+      <div class="mb-3">
+        <label class="form-label">ID покупця</label>
+
+        <InputText class="form-control" @bind-Value="model.CustomerId" disabled="@IsEdit" />
+
+        <ValidationMessage For="@(() => model.CustomerId)" />
+      </div>
+
+      <h4 class="mt-4">Товарні позиції</h4>
+
+      @if (model.Lines.Count == 0)
+      {
+        <p class="text-muted">
+          Товарні позиції відсутні.
+        </p>
+      }
+      else
+      {
+        <div class="table-responsive">
+          <table class="table align-top">
+            <thead>
+              <tr>
+                <th>ID товару</th>
+                <th>Назва</th>
+                <th>Ціна, грн</th>
+                <th>Кількість</th>
+                <th>Дії</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              @foreach (var line in model.Lines)
+              {
+                <tr @key="line">
+                  <td>
+                    <InputText class="form-control" @bind-Value="line.ProductId" />
+
+                    <ValidationMessage For="@(() => line.ProductId)" />
+                  </td>
+
+                  <td>
+                    <InputText class="form-control" @bind-Value="line.Name" />
+
+                    <ValidationMessage For="@(() => line.Name)" />
+                  </td>
+
+                  <td>
+                    <InputNumber class="form-control" step="0.01" @bind-Value="line.Price" />
+
+                    <ValidationMessage For="@(() => line.Price)" />
+                  </td>
+
+                  <td>
+                    <InputNumber class="form-control" @bind-Value="line.Quantity" />
+
+                    <ValidationMessage For="@(() => line.Quantity)" />
+                  </td>
+
+                  <td>
+                    <button type="button" class="btn btn-outline-danger" @onclick="() => RemoveLine(line)">
+                      Прибрати
+                    </button>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+
+      <ValidationMessage For="@(() => model.Lines)" />
+
+      <button type="button" class="btn btn-outline-primary mb-3" @onclick="AddLine">
+        + Додати товар
+      </button>
+
+      <hr />
+
+      <button type="submit" class="btn btn-success">
+        @(saving ? "Збереження..." : "Зберегти")
+      </button>
+
+      <a class="btn btn-secondary" href="/orders">
+        Скасувати
+      </a>
+
+    </fieldset>
+  </EditForm>
+}
+
+@code {
+  [Parameter]
+  public string? Id { get; set; }
+
+  private bool IsEdit => !string.IsNullOrWhiteSpace(Id);
+
+  private SaveOrderModel model = new();
+
+  private EditContext? editContext;
+  private ValidationMessageStore? serverMessages;
+
+  private bool loading = true;
+  private bool saving;
+
+  private string? loadError;
+  private string? saveError;
+
+  public override Task SetParametersAsync(ParameterView parameters)
+  {
+    if (!parameters.TryGetValue<string>(nameof(Id), out _))
+      Id = null;
+
+    return base.SetParametersAsync(parameters);
+  }
+
+  protected override async Task OnParametersSetAsync()
+  {
+    loading = true;
+    loadError = null;
+    saveError = null;
+    editContext = null;
+
+    try
+    {
+      if (!IsEdit)
+      {
+        model = new SaveOrderModel
+        {
+          Lines = [new SaveOrderLineModel()]
+        };
+      }
+      else
+      {
+        var order = await Api.FindAsync(Id!);
+
+        if (order is null)
+        {
+          loadError = "Замовлення не знайдено (404).";
+          return;
+        }
+
+        if (order.Status != "Draft")
+        {
+          loadError =
+              "Редагувати можна лише чернетку замовлення.";
+
+          return;
+        }
+
+        model = new SaveOrderModel
+        {
+          CustomerId = order.CustomerId,
+
+          Lines = order.Lines.Select(line =>
+              new SaveOrderLineModel
+              {
+                ProductId = line.ProductId,
+                Name = line.Name,
+                Price = line.Price,
+                Quantity = line.Quantity
+              }).ToList()
+        };
+      }
+
+      ResetFormContext();
+    }
+    catch (HttpRequestException ex)
+    {
+      loadError = ex.StatusCode is null
+          ? "API недоступний. Перевірте, чи запущено src/Api."
+          : $"Помилка API: {(int)ex.StatusCode.Value}.";
+    }
+    catch (OperationCanceledException)
+    {
+      loadError =
+          "Перевищено час очікування відповіді API.";
+    }
+    finally
+    {
+      loading = false;
+    }
+  }
+
+  private void ResetFormContext()
+  {
+    editContext = new EditContext(model);
+
+    serverMessages =
+        new ValidationMessageStore(editContext);
+
+    saveError = null;
+  }
+
+  private void AddLine()
+  {
+    model.Lines.Add(new SaveOrderLineModel());
+
+    ResetFormContext();
+  }
+
+  private void RemoveLine(SaveOrderLineModel line)
+  {
+    model.Lines.Remove(line);
+
+    ResetFormContext();
+  }
+
+  private async Task SaveAsync(EditContext context)
+  {
+    if (saving)
+      return;
+
+    saveError = null;
+
+    serverMessages!.Clear();
+    context.NotifyValidationStateChanged();
+
+    if (!context.Validate())
+      return;
+
+    saving = true;
+
+    try
+    {
+      ApiResult result = IsEdit
+          ? await Api.UpdateAsync(Id!, model)
+          : await Api.CreateAsync(model);
+
+      if (result.Ok)
+      {
+        Navigation.NavigateTo("/orders");
+        return;
+      }
+
+      saveError = result.Message;
+
+      if (result.Errors is not null)
+      {
+        ApplyServerErrors(result.Errors);
+
+        context.NotifyValidationStateChanged();
+      }
+    }
+    finally
+    {
+      saving = false;
+    }
+  }
+
+  private void ApplyServerErrors(
+      Dictionary<string, string[]> errors)
+  {
+    foreach (var (key, messages) in errors)
+    {
+      if (key.Equals("CustomerId",
+          StringComparison.OrdinalIgnoreCase))
+      {
+        serverMessages!.Add(
+            new FieldIdentifier(
+                model, nameof(model.CustomerId)),
+            messages);
+
+        continue;
+      }
+
+      if (key.Equals("Lines",
+          StringComparison.OrdinalIgnoreCase))
+      {
+        serverMessages!.Add(
+            new FieldIdentifier(
+                model, nameof(model.Lines)),
+            messages);
+
+        continue;
+      }
+
+      var match = Regex.Match(
+          key,
+          @"^Lines\[(\d+)\]\.(\w+)$",
+          RegexOptions.IgnoreCase);
+
+      if (match.Success &&
+          int.TryParse(match.Groups[1].Value, out int index) &&
+          index >= 0 &&
+          index < model.Lines.Count)
+      {
+        var line = model.Lines[index];
+
+        string? field =
+            match.Groups[2].Value.ToLowerInvariant() switch
+            {
+              "productid" => nameof(line.ProductId),
+              "name" => nameof(line.Name),
+              "price" => nameof(line.Price),
+              "quantity" => nameof(line.Quantity),
+              _ => null
+            };
+
+        if (field is not null)
+        {
+          serverMessages!.Add(
+              new FieldIdentifier(line, field),
+              messages);
+
+          continue;
+        }
+      }
+
+      saveError += " " + string.Join(" ", messages);
+    }
+  }
+}

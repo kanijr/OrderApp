@@ -8,17 +8,24 @@
 
 Призначення: оформлення замовлень і підрахунку їхніх сум.
 
-## База даних (EF Core + SQLite)
 
-База SQLite зберігається у `src/Api/data/app.db`. Шлях задається в `src/Api/appsettings.json` через ключ `ConnectionStrings:AppDb`:
+### Вебклієнт (Blazor)
 
-```json
-"ConnectionStrings": {
-  "AppDb": "Data Source=data/app.db"
-}
+Проєкт src/Web реалізовано на Blazor Web App (.NET 10) у режимі Interactive Server. Код компонентів виконується на сервері Web, а взаємодія з браузером здійснюється через SignalR.
+
+### Запуск
+
+Термінал 1 - запуск API:
+
+```bash
+dotnet run --project src/Api --launch-profile http
 ```
 
-Відносний шлях визначається від `ContentRootPath` проєкту Api. Для перевизначення використовується змінна середовища `ConnectionStrings__AppDb`.
+Термінал 2 - запуск Web:
+
+```bash
+dotnet run --project src/Web --launch-profile http
+```
 
 ### Міграції
 
@@ -42,49 +49,6 @@ dotnet ef database update --project src/Infrastructure --startup-project src/Api
 dotnet ef database update --project src/Infrastructure --startup-project src/Api
 ```
 
-### Запуск API
-
-```bash
-dotnet run --project src/Api --launch-profile http
-```
-
-Адреса API: http://localhost:5080
-
-### Документація
-
-У середовищі Development доступні:
-
-- Scalar UI: http://localhost:5080/scalar/v1
-- OpenAPI: http://localhost:5080/openapi/v1.json
-
-### Приклади curl
-
-1. Отримання всіх замовлень
-
-```bash
-curl -i http://localhost:5080/api/orders
-```
-
-2. Отримання замовлення за ID
-
-```bash
-curl -i http://localhost:5080/api/orders/O-001
-```
-
-3. Створення замовлення
-
-```bash
-curl -i -X POST http://localhost:5080/api/orders \
-  -H "Content-Type: application/json" \
-  -d '{"customerId":"C-008","lines":[{"productId":"P-001","name":"Ноутбук Lenovo","price":29999.99,"quantity":1},{"productId":"P-002","name":"Миша Logitech","price":799.50,"quantity":2}]}'
-```
-
-4. Видалення замовлення
-
-```bash
-curl -i -X DELETE http://localhost:5080/api/orders/<id>
-```
-
 ### Профілі
 
 | Профіль | Рівень логування | Каталог даних |
@@ -104,34 +68,6 @@ curl -i -X DELETE http://localhost:5080/api/orders/<id>
 | Logging:MinimumLevel | CROSSAPP_Logging__MinimumLevel | Information |
 | Orders:Currency | CROSSAPP_Orders__Currency | UAH |
 | Integration:ApiKey | CROSSAPP_Integration__ApiKey | Не задано |
-
-### Приклади PowerShell
-
-```powershell
-$env:CROSSAPP_ENVIRONMENT = "Development"
-$env:CROSSAPP_Storage__DataPath = "my-data"
-$env:CROSSAPP_DATA_PATH = "my-data"
-dotnet run --project src/Cli -f net10.0 -- export
-```
-
-### Приклади Bash
-
-```bash
-export CROSSAPP_ENVIRONMENT=Development
-export CROSSAPP_Storage__DataPath=my-data
-export CROSSAPP_DATA_PATH=my-data
-dotnet run --project src/Cli -f net10.0 -- export
-```
-
-`CROSSAPP_DATA_PATH` має окремий пріоритет над `Storage:DataPath`.
-
-### Імпорт та експорт
-
-```bash
-dotnet run --project src/Cli -f net10.0 -- export
-dotnet run --project src/Cli -f net10.0 -- import
-dotnet run --project src/Cli -f net10.0 -- import --path backup.json
-```
 
 ### User Secrets
 

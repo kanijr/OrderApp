@@ -1,0 +1,147 @@
+@page "/orders"
+@inject OrdersApiClient Api
+
+<PageTitle>Замовлення</PageTitle>
+
+<h1>Замовлення</h1>
+
+<div class="mb-3">
+  <a class="btn btn-primary" href="/orders/new">
+    Створити замовлення
+  </a>
+
+  <button class="btn btn-outline-secondary" @onclick="LoadAsync" disabled="@loading">
+    Оновити
+  </button>
+</div>
+
+@if (loading)
+{
+  <p><em>Завантаження замовлень...</em></p>
+}
+else if (error is not null)
+{
+  <div class="alert alert-danger">
+    @error
+  </div>
+}
+else if (orders.Count == 0)
+{
+  <p>Замовлень ще немає.</p>
+}
+else
+{
+  <div class="table-responsive">
+    <table class="table table-striped table-hover align-middle">
+      <thead>
+        <tr>
+          <th>ID замовлення</th>
+          <th>Покупець</th>
+          <th>Дата створення</th>
+          <th>Статус</th>
+          <th>Позицій</th>
+          <th>Сума</th>
+          <th>Дії</th>
+        </tr>
+      </thead>
+
+      <tbody>
+        @foreach (var order in orders)
+        {
+          <tr>
+            <td class="small text-break">
+              @order.Id
+            </td>
+
+            <td>@order.CustomerId</td>
+
+            <td>
+              @order.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+            </td>
+
+            <td>
+              <span class="@GetStatusClass(order.Status)">
+                @GetStatusName(order.Status)
+              </span>
+            </td>
+
+            <td>@order.Lines.Count</td>
+
+            <td>@order.Total.ToString("N2") грн</td>
+
+            <td>
+              @if (order.Status == "Draft")
+              {
+                <a class="btn btn-sm btn-outline-primary" href="@($"/orders/{order.Id}")">
+                  Редагувати
+                </a>
+              }
+              else
+              {
+                <span class="text-muted">
+                  Недоступно
+                </span>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <p>Усього замовлень: @orders.Count</p>
+}
+
+@code {
+  private List<OrderModel> orders = [];
+  private string? error;
+  private bool loading = true;
+
+  protected override async Task OnInitializedAsync()
+  {
+    await LoadAsync();
+  }
+
+  private async Task LoadAsync()
+  {
+    loading = true;
+    error = null;
+
+    try
+    {
+      orders = await Api.ListAsync();
+    }
+    catch (HttpRequestException ex)
+    {
+      error = ex.StatusCode is null
+          ? "API недоступний. Перевірте, чи запущено src/Api."
+          : $"Помилка API: {(int)ex.StatusCode.Value}.";
+    }
+    catch (OperationCanceledException)
+    {
+      error = "Перевищено час очікування відповіді API.";
+    }
+    finally
+    {
+      loading = false;
+    }
+  }
+
+  private static string GetStatusName(string status) =>
+      status switch
+      {
+        "Draft" => "Чернетка",
+        "Confirmed" => "Підтверджено",
+        "Cancelled" => "Скасовано",
+        _ => status
+      };
+
+  private static string GetStatusClass(string status) =>
+      status switch
+      {
+        "Draft" => "badge bg-secondary",
+        "Confirmed" => "badge bg-success",
+        "Cancelled" => "badge bg-danger",
+        _ => "badge bg-dark"
+      };
+}
