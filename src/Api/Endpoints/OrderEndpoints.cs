@@ -1,5 +1,6 @@
 
-using Api.Contracts;
+using OrderApp.Contracts;
+using Api.Mapping;
 using Api.Validation;
 using Core;
 using Core.Abstractions;
@@ -21,6 +22,7 @@ public static class OrderEndpoints
             int? page,
             int? pageSize,
             string? search,
+            string? sort,
             IAsyncOrderStore store,
             CancellationToken ct) =>
         {
@@ -34,6 +36,14 @@ public static class OrderEndpoints
 
           if (currentPageSize < 1 || currentPageSize > 100)
             errors[nameof(pageSize)] = ["Розмір сторінки повинен бути від 1 до 100."];
+
+          sort ??= "dateAsc";
+
+          if (sort is not ("dateAsc" or "dateDesc"
+              or "totalAsc" or "totalDesc"))
+          {
+            errors[nameof(sort)] = ["Невідомий параметр сортування."];
+          }
 
           if (errors.Count > 0)
             return TypedResults.ValidationProblem(errors);
@@ -55,13 +65,24 @@ public static class OrderEndpoints
 
           int total = query.Count();
 
-          var items = query.OrderBy(o => o.CreatedAt)
+          IOrderedEnumerable<Order> ordered = sort switch
+          {
+            "dateDesc" => query.OrderByDescending(o => o.CreatedAt),
+
+            "totalAsc" => query.OrderBy(o => o.Total),
+
+            "totalDesc" => query.OrderByDescending(o => o.Total),
+
+            _ => query.OrderBy(o => o.CreatedAt)
+          };
+
+          var items = ordered
             .ThenBy(o => o.Id)
             .Skip(((long)currentPage - 1) * currentPageSize > int.MaxValue
                 ? int.MaxValue
                 : (int)((long)currentPage - 1) * currentPageSize)
             .Take(currentPageSize)
-            .Select(OrderDto.FromDomain)
+            .Select(OrderMapper.ToDto)
             .ToList();
 
           return TypedResults.Ok(new PagedResult<OrderDto>(items, total));
@@ -78,7 +99,7 @@ public static class OrderEndpoints
           if (order is null)
             return TypedResults.NotFound();
 
-          return TypedResults.Ok(OrderDto.FromDomain(order));
+          return TypedResults.Ok(OrderMapper.ToDto(order));
         });
 
     group.MapPost("", async Task<
@@ -101,7 +122,7 @@ public static class OrderEndpoints
               ct);
 
           return TypedResults.Created($"/api/orders/{created.Id}",
-                  OrderDto.FromDomain(created));
+                  OrderMapper.ToDto(created));
         })
         .AddEndpointFilter<ValidationFilter>()
         .ProducesProblem(StatusCodes.Status409Conflict);
@@ -140,7 +161,7 @@ public static class OrderEndpoints
 
           await store.UpdateAsync(replacement, ct);
 
-          return TypedResults.Ok(OrderDto.FromDomain(replacement));
+          return TypedResults.Ok(OrderMapper.ToDto(replacement));
         })
         .AddEndpointFilter<ValidationFilter>()
         .ProducesProblem(StatusCodes.Status409Conflict);
@@ -185,7 +206,7 @@ public static class OrderEndpoints
             return TypedResults.NotFound();
 
           return TypedResults.Ok(
-              OrderDto.FromDomain(updated));
+              OrderMapper.ToDto(updated));
         })
         .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -201,7 +222,7 @@ public static class OrderEndpoints
             return TypedResults.NotFound();
 
           return TypedResults.Ok(
-              OrderDto.FromDomain(updated));
+              OrderMapper.ToDto(updated));
         })
         .ProducesProblem(StatusCodes.Status409Conflict);
   }

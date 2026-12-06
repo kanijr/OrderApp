@@ -1,4 +1,4 @@
-namespace Web.Contracts;
+namespace OrderApp.Contracts;
 
 public sealed record PagedResult<T>(
     IReadOnlyList<T> Items,

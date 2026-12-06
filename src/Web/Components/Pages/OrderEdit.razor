@@ -1,6 +1,6 @@
 @page "/orders/new"
 @page "/orders/{Id}"
-
+@implements IDisposable
 @inject OrdersApiClient Api
 @inject NavigationManager Navigation
 
@@ -128,13 +128,15 @@ else if (editContext is not null)
 }
 
 @code {
+  private CancellationTokenSource? routeCts;
+  
   [Parameter]
   public string? Id { get; set; }
 
   private bool IsEdit => !string.IsNullOrWhiteSpace(Id);
 
   private SaveOrderModel model = new();
-
+  
   private EditContext? editContext;
   private ValidationMessageStore? serverMessages;
 
@@ -154,7 +156,14 @@ else if (editContext is not null)
 
   protected override async Task OnParametersSetAsync()
   {
+    CancelRequests();
+
+    routeCts = new CancellationTokenSource();
+
+    var token = routeCts.Token;
+
     loading = true;
+    saving = false;
     loadError = null;
     saveError = null;
     editContext = null;
@@ -170,7 +179,10 @@ else if (editContext is not null)
       }
       else
       {
-        var order = await Api.FindAsync(Id!);
+        var order = await Api.FindAsync(Id!, token);
+
+        if (token.IsCancellationRequested)
+          return;
 
         if (order is null)
         {
@@ -205,9 +217,16 @@ else if (editContext is not null)
     }
     catch (HttpRequestException ex)
     {
-      loadError = ex.StatusCode is null
-          ? "API недоступний. Перевірте, чи запущено src/Api."
-          : $"Помилка API: {(int)ex.StatusCode.Value}.";
+      if (!token.IsCancellationRequested)
+      {
+        loadError = ex.StatusCode is null
+            ? "API недоступний. Перевірте, чи запущено src/Api."
+            : $"Помилка API: {(int)ex.StatusCode.Value}.";
+      }
+    }
+    catch (OperationCanceledException)
+        when (token.IsCancellationRequested)
+    {
     }
     catch (OperationCanceledException)
     {
@@ -216,7 +235,8 @@ else if (editContext is not null)
     }
     finally
     {
-      loading = false;
+      if (!token.IsCancellationRequested)
+        loading = false;
     }
   }
 
@@ -246,8 +266,10 @@ else if (editContext is not null)
 
   private async Task SaveAsync(EditContext context)
   {
-    if (saving)
+    if (saving || routeCts is null)
       return;
+
+    var token = routeCts.Token;
 
     saveError = null;
 
@@ -262,8 +284,11 @@ else if (editContext is not null)
     try
     {
       ApiResult result = IsEdit
-          ? await Api.UpdateAsync(Id!, model)
-          : await Api.CreateAsync(model);
+          ? await Api.UpdateAsync(Id!, model, token)
+          : await Api.CreateAsync(model, token);
+
+      if (token.IsCancellationRequested)
+        return;
 
       if (result.Ok)
       {
@@ -280,9 +305,14 @@ else if (editContext is not null)
         context.NotifyValidationStateChanged();
       }
     }
+    catch (OperationCanceledException)
+        when (token.IsCancellationRequested)
+    {
+    }
     finally
     {
-      saving = false;
+      if (!token.IsCancellationRequested)
+        saving = false;
     }
   }
 
@@ -347,5 +377,18 @@ else if (editContext is not null)
 
       saveError += " " + string.Join(" ", messages);
     }
+  }
+  private void CancelRequests()
+  {
+    var previous = routeCts;
+    routeCts = null;
+
+    previous?.Cancel();
+    previous?.Dispose();
+  }
+
+  public void Dispose()
+  {
+    CancelRequests();
   }
 }

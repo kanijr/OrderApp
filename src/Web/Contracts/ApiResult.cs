@@ -5,9 +5,3 @@ public sealed record ApiResult(
     string? Message = null,
     Dictionary<string, string[]>? Errors = null
 );
-
-public sealed record ProblemResponse(
-    string? Title,
-    string? Detail,
-    Dictionary<string, string[]>? Errors
-);

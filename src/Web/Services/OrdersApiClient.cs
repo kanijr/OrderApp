@@ -1,22 +1,37 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
+using OrderApp.Contracts;
 using Web.Contracts;
 
 namespace Web.Services;
 
 public sealed class OrdersApiClient(HttpClient http)
 {
-  public async Task<List<OrderModel>> ListAsync(
+  public async Task<List<OrderDto>> ListAsync(
+      string? search = null,
+      string sort = "dateAsc",
       CancellationToken ct = default)
   {
-    var orders = new List<OrderModel>();
+    var orders = new List<OrderDto>();
     int page = 1;
 
     while (true)
     {
+      ct.ThrowIfCancellationRequested();
+
+      string url =
+          $"api/orders?page={page}&pageSize=100" +
+          $"&sort={Uri.EscapeDataString(sort)}";
+
+      if (!string.IsNullOrWhiteSpace(search))
+      {
+        url += $"&search={Uri.EscapeDataString(search)}";
+      }
+
       var result =
-          await http.GetFromJsonAsync<PagedResult<OrderModel>>(
-              $"api/orders?page={page}&pageSize=100", ct);
+          await http.GetFromJsonAsync<PagedResult<OrderDto>>(
+              url, ct);
 
       if (result is null || result.Items.Count == 0)
         break;
@@ -32,7 +47,7 @@ public sealed class OrdersApiClient(HttpClient http)
     return orders;
   }
 
-  public async Task<OrderModel?> FindAsync(
+  public async Task<OrderDto?> FindAsync(
       string id,
       CancellationToken ct = default)
   {
@@ -45,7 +60,7 @@ public sealed class OrdersApiClient(HttpClient http)
     response.EnsureSuccessStatusCode();
 
     return await response.Content
-        .ReadFromJsonAsync<OrderModel>(ct);
+        .ReadFromJsonAsync<OrderDto>(ct);
   }
 
   public Task<ApiResult> CreateAsync(
@@ -55,7 +70,7 @@ public sealed class OrdersApiClient(HttpClient http)
     return SendAsync(
         HttpMethod.Post,
         "api/orders",
-        model,
+        ToRequest(model),
         ct);
   }
 
@@ -67,22 +82,49 @@ public sealed class OrdersApiClient(HttpClient http)
     return SendAsync(
         HttpMethod.Put,
         $"api/orders/{Uri.EscapeDataString(id)}",
-        model,
+        ToRequest(model),
         ct);
+  }
+
+  public Task<ApiResult> DeleteAsync(
+      string id,
+      CancellationToken ct = default)
+  {
+    return SendAsync(
+        HttpMethod.Delete,
+        $"api/orders/{Uri.EscapeDataString(id)}",
+        null,
+        ct);
+  }
+
+  private static SaveOrderRequest ToRequest(
+      SaveOrderModel model)
+  {
+    return new SaveOrderRequest(
+        model.CustomerId,
+        model.Lines.Select(line =>
+            new SaveOrderLineRequest(
+                line.ProductId,
+                line.Name,
+                line.Price,
+                line.Quantity
+            )).ToList()
+    );
   }
 
   private async Task<ApiResult> SendAsync(
       HttpMethod method,
       string url,
-      SaveOrderModel model,
+      SaveOrderRequest? model,
       CancellationToken ct)
   {
     try
     {
-      using var request = new HttpRequestMessage(method, url)
-      {
-        Content = JsonContent.Create(model)
-      };
+      using var request =
+          new HttpRequestMessage(method, url);
+
+      if (model is not null)
+        request.Content = JsonContent.Create(model);
 
       using var response = await http.SendAsync(request, ct);
 

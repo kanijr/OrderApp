@@ -1,5 +1,4 @@
-
-namespace Api.Contracts;
+namespace OrderApp.Contracts;
 
 public sealed record SaveOrderRequest(
     string? CustomerId,

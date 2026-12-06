@@ -1,4 +1,5 @@
 @page "/orders"
+@implements IDisposable
 @inject OrdersApiClient Api
 
 <PageTitle>Замовлення</PageTitle>
@@ -10,10 +11,49 @@
     Створити замовлення
   </a>
 
-  <button class="btn btn-outline-secondary" @onclick="LoadAsync" disabled="@loading">
+  <button class="btn btn-outline-secondary" @onclick="LoadAsync" disabled="@deleting">
     Оновити
   </button>
 </div>
+
+<div class="row g-2 mb-3">
+
+  <div class="col-md-5">
+    <label class="form-label">Пошук</label>
+
+    <input class="form-control" placeholder="ID, покупець або назва товару" @bind="search" @bind:event="oninput"
+           disabled="@deleting" />
+  </div>
+
+  <div class="col-md-4">
+    <label class="form-label">Сортування</label>
+
+    <select class="form-select" @bind="sort" disabled="@deleting">
+      <option value="dateAsc">Від найстаріших</option>
+      <option value="dateDesc">Від найновіших</option>
+      <option value="totalAsc">Сума за зростанням</option>
+      <option value="totalDesc">Сума за спаданням</option>
+    </select>
+  </div>
+
+  <div class="col-md-auto d-flex align-items-end gap-2">
+    <button class="btn btn-outline-primary" @onclick="LoadAsync" disabled="@deleting">
+      Застосувати
+    </button>
+
+    <button class="btn btn-outline-secondary" @onclick="ResetFiltersAsync" disabled="@deleting">
+      Скинути
+    </button>
+  </div>
+
+</div>
+
+@if (actionError is not null)
+{
+  <div class="alert alert-danger">
+    @actionError
+  </div>
+}
 
 @if (loading)
 {
@@ -27,7 +67,11 @@ else if (error is not null)
 }
 else if (orders.Count == 0)
 {
-  <p>Замовлень ще немає.</p>
+  <p>
+    @(string.IsNullOrWhiteSpace(search)
+        ? "Замовлень ще немає."
+        : "За вашим запитом нічого не знайдено.")
+  </p>
 }
 else
 {
@@ -48,7 +92,7 @@ else
       <tbody>
         @foreach (var order in orders)
         {
-          <tr>
+          <tr @key="order.Id">
             <td class="small text-break">
               @order.Id
             </td>
@@ -56,7 +100,7 @@ else
             <td>@order.CustomerId</td>
 
             <td>
-              @order.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+              @(order.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm"))
             </td>
 
             <td>
@@ -70,17 +114,32 @@ else
             <td>@order.Total.ToString("N2") грн</td>
 
             <td>
-              @if (order.Status == "Draft")
+              @if (pendingDelete == order.Id)
               {
-                <a class="btn btn-sm btn-outline-primary" href="@($"/orders/{order.Id}")">
-                  Редагувати
-                </a>
+                <div class="small text-danger mb-1">
+                  Видалити замовлення?
+                </div>
+
+                <button class="btn btn-sm btn-danger" disabled="@deleting" @onclick="() => DeleteAsync(order.Id)">
+                  Так
+                </button>
+
+                <button class="btn btn-sm btn-secondary" disabled="@deleting" @onclick="CancelDelete">
+                  Ні
+                </button>
               }
               else
               {
-                <span class="text-muted">
-                  Недоступно
-                </span>
+                @if (order.Status == "Draft")
+                {
+                  <a class="btn btn-sm btn-outline-primary" href="@($"/orders/{order.Id}")">
+                    Редагувати
+                  </a>
+                }
+
+                <button class="btn btn-sm btn-outline-danger" disabled="@deleting" @onclick="() => RequestDelete(order.Id)">
+                  Видалити
+                </button>
               }
             </td>
           </tr>
@@ -89,13 +148,26 @@ else
     </table>
   </div>
 
-  <p>Усього замовлень: @orders.Count</p>
+  <p>Знайдено замовлень: @orders.Count</p>
 }
 
 @code {
-  private List<OrderModel> orders = [];
+  private List<OrderDto> orders = [];
+
+  private string search = "";
+  private string sort = "dateAsc";
+
   private string? error;
+  private string? actionError;
+  private string? pendingDelete;
+
   private bool loading = true;
+  private bool deleting;
+  private bool disposed;
+
+  private readonly CancellationTokenSource lifetime = new();
+
+  private CancellationTokenSource? loadCts;
 
   protected override async Task OnInitializedAsync()
   {
@@ -104,18 +176,44 @@ else
 
   private async Task LoadAsync()
   {
+    if (disposed)
+      return;
+
+    loadCts?.Cancel();
+
+    using var cts =
+        CancellationTokenSource.CreateLinkedTokenSource(
+            lifetime.Token);
+
+    loadCts = cts;
+
+    var token = cts.Token;
+
     loading = true;
     error = null;
+    pendingDelete = null;
 
     try
     {
-      orders = await Api.ListAsync();
+      var result = await Api.ListAsync(
+          search, sort, token);
+
+      if (!token.IsCancellationRequested)
+        orders = result;
     }
     catch (HttpRequestException ex)
     {
-      error = ex.StatusCode is null
-          ? "API недоступний. Перевірте, чи запущено src/Api."
-          : $"Помилка API: {(int)ex.StatusCode.Value}.";
+      if (!token.IsCancellationRequested)
+      {
+        error = ex.StatusCode is null
+            ? "API недоступний. Перевірте, чи запущено src/Api."
+            : $"Помилка API: {(int)ex.StatusCode.Value}.";
+      }
+    }
+    catch (OperationCanceledException)
+        when (token.IsCancellationRequested)
+    {
+      // Запит скасовано через перехід або нове завантаження.
     }
     catch (OperationCanceledException)
     {
@@ -123,7 +221,72 @@ else
     }
     finally
     {
-      loading = false;
+      if (ReferenceEquals(loadCts, cts))
+      {
+        loadCts = null;
+
+        if (!disposed)
+          loading = false;
+      }
+    }
+  }
+
+  private async Task ResetFiltersAsync()
+  {
+    search = "";
+    sort = "dateAsc";
+
+    await LoadAsync();
+  }
+
+  private void RequestDelete(string id)
+  {
+    pendingDelete = id;
+    actionError = null;
+  }
+
+  private void CancelDelete()
+  {
+    pendingDelete = null;
+  }
+
+  private async Task DeleteAsync(string id)
+  {
+    if (deleting || disposed)
+      return;
+
+    deleting = true;
+    actionError = null;
+
+    var token = lifetime.Token;
+
+    try
+    {
+      var result = await Api.DeleteAsync(id, token);
+
+      if (token.IsCancellationRequested)
+        return;
+
+      if (result.Ok)
+      {
+        pendingDelete = null;
+
+        await LoadAsync();
+      }
+      else
+      {
+        actionError = result.Message;
+        pendingDelete = null;
+      }
+    }
+    catch (OperationCanceledException)
+        when (token.IsCancellationRequested)
+    {
+      // Сторінку закрито.
+    }
+    finally
+    {
+      deleting = false;
     }
   }
 
@@ -144,4 +307,15 @@ else
         "Cancelled" => "badge bg-danger",
         _ => "badge bg-dark"
       };
+
+  public void Dispose()
+  {
+    if (disposed)
+      return;
+
+    disposed = true;
+
+    lifetime.Cancel();
+    lifetime.Dispose();
+  }
 }

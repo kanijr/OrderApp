@@ -1,5 +1,5 @@
 
-using Api.Contracts;
+using OrderApp.Contracts;
 using FluentValidation;
 
 namespace Api.Validation;
